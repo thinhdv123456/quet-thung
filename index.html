@@ -53,6 +53,10 @@ h1{font-size:20px;font-weight:800;margin:0;letter-spacing:-.01em}
 .cam.dup .frame{border-color:#ff8a50}
 .cam .idle{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#e9e9e6;text-align:center;padding:16px}
 .cam .idle p{margin:0;font-size:14px;opacity:.85;max-width:30ch}
+.cam .torch{position:absolute;right:10px;top:10px;width:44px;height:44px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;display:flex;align-items:center;justify-content:center;padding:0}
+.cam .torch.on{background:#ffd54a;color:#17191c}
+.cam .torch svg{width:22px;height:22px}
+.cam .dark{position:absolute;left:10px;right:64px;bottom:10px;background:rgba(0,0,0,.6);color:#ffd54a;font-size:12px;padding:5px 9px;border-radius:10px;font-weight:600}
 .cam .badge{position:absolute;left:10px;top:10px;background:rgba(0,0,0,.55);color:#fff;font-size:12px;padding:3px 8px;border-radius:20px;font-weight:600}
 .cam .badge i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#ff4d4d;margin-right:6px;animation:pulse 1.2s infinite}
 
@@ -299,6 +303,8 @@ td.pkcell{min-width:230px}
     <video id="video" playsinline muted autoplay></video>
     <div class="frame" id="frame" hidden></div>
     <div class="badge" id="liveBadge" hidden><i></i>Đang quét</div>
+    <button class="torch" id="torchBtn" type="button" hidden aria-label="Bật đèn flash" title="Đèn flash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12v5l-3 4v11H9V11L6 7z"/><path d="M6 7h12M12 14v3"/></svg></button>
+    <div class="dark" id="darkTip" hidden></div>
     <div class="idle" id="idle">
       <svg class="i" style="width:44px;height:44px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M10 8v8M13 8v8M17 8v8"/></svg>
       <p>Bấm <b>Bắt đầu quét</b>, đưa mã vào giữa khung. Đọc được là tự ghi vào bảng.</p>
@@ -577,6 +583,25 @@ function grab(src,W,H,o){
   cx.drawImage(src,sx,sy,sw,sh,-w/2,-h/2,w,h);
   return cx.getImageData(0,0,cw,ch);
 }
+// Ảnh tối: kéo giãn độ tương phản (bỏ 1% hai đầu) và làm sáng vùng tối, đưa về ảnh xám.
+function enhance(d){
+  const a=d.data,n=a.length/4,hist=new Uint32Array(256),y=new Uint8Array(n);
+  for(let i=0,j=0;j<n;i+=4,j++){const v=(a[i]*77+a[i+1]*150+a[i+2]*29)>>8;y[j]=v;hist[v]++;}
+  let lo=0,hi=255,c=0;const cut=n*0.01;
+  while(lo<255&&(c+=hist[lo])<cut)lo++;c=0;while(hi>0&&(c+=hist[hi])<cut)hi--;
+  if(hi-lo<8){hi=Math.min(255,lo+8);}
+  let mean=0;for(let v=0;v<256;v++)mean+=v*hist[v];mean/=n;
+  const g=mean<60?0.5:mean<100?0.7:1,lut=new Uint8Array(256);
+  for(let v=0;v<256;v++){const t=Math.min(1,Math.max(0,(v-lo)/(hi-lo)));lut[v]=Math.round(255*Math.pow(t,g));}
+  for(let i=0,j=0;j<n;i+=4,j++){const v=lut[y[j]];a[i]=a[i+1]=a[i+2]=v;}
+  return d;
+}
+// Độ sáng trung bình của khung hình (0–255), đo trên ảnh nhỏ cho nhanh.
+const lc=document.createElement("canvas"),lx=lc.getContext("2d",{willReadFrequently:true});
+function brightness(src){
+  lc.width=48;lc.height=36;lx.drawImage(src,0,0,48,36);const a=lx.getImageData(0,0,48,36).data;let s=0;
+  for(let i=0;i<a.length;i+=4)s+=a[i]*.3+a[i+1]*.59+a[i+2]*.11;return s/(a.length/4);
+}
 async function zw(img,only2D){
   if(!zwReady)return [];
   try{const r=await ZXingWASM.readBarcodes(img,{tryHarder:true,tryRotate:true,tryInvert:false,maxNumberOfSymbols:4,formats:only2D?["QRCode","PDF417","DataMatrix","Aztec","MicroQRCode"]:[]});
@@ -599,7 +624,7 @@ const VARIANTS=(()=>{const v=[];
   for(const a of angs)for(const s of st)v.push({ang:a,sx:s[0],sy:s[1]});return v;})();
 
 // ---------- live camera ----------
-let stream=null,scanning=false,frameNo=0,lastText="",lastSeen=0,timer=null,lastOne=null;
+let track=null,torchOn=false,isDark=false,stream=null,scanning=false,frameNo=0,lastText="",lastSeen=0,timer=null,lastOne=null;
 const video=$("video");
 let detector=null;
 if("BarcodeDetector" in window){try{detector=new BarcodeDetector({formats:["qr_code","pdf417","data_matrix","aztec","code_128","code_39","code_93","ean_13","ean_8","upc_a","itf","codabar"]});}catch(e){detector=null;}}
@@ -614,8 +639,11 @@ async function startScan(){
   }
   video.srcObject=stream;
   try{await video.play();}catch(e){}
-  try{const tr=stream.getVideoTracks()[0],cap=tr.getCapabilities&&tr.getCapabilities();
-    if(cap&&cap.focusMode&&cap.focusMode.includes("continuous"))await tr.applyConstraints({advanced:[{focusMode:"continuous"}]});}catch(e){}
+  track=stream.getVideoTracks()[0];torchOn=false;isDark=false;
+  let cap=null;try{cap=track.getCapabilities&&track.getCapabilities();}catch(e){}
+  try{if(cap&&cap.focusMode&&cap.focusMode.includes("continuous"))await track.applyConstraints({advanced:[{focusMode:"continuous"}]});}catch(e){}
+  try{if(cap&&cap.exposureMode&&cap.exposureMode.includes("continuous"))await track.applyConstraints({advanced:[{exposureMode:"continuous"}]});}catch(e){}
+  $("torchBtn").hidden=!(cap&&cap.torch);$("torchBtn").classList.remove("on");$("darkTip").hidden=true;
   scanning=true;frameNo=0;
   $("idle").hidden=true;$("frame").hidden=false;$("liveBadge").hidden=false;
   const b=$("scanBtn");b.textContent="Dừng quét";b.classList.remove("primary");b.classList.add("stop");
@@ -625,6 +653,7 @@ async function startScan(){
 function stopScan(){
   scanning=false;clearTimeout(timer);
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
+  track=null;torchOn=false;$("torchBtn").hidden=true;$("darkTip").hidden=true;
   video.srcObject=null;
   $("idle").hidden=false;$("frame").hidden=true;$("liveBadge").hidden=true;
   const b=$("scanBtn");b.textContent="Bắt đầu quét";b.classList.add("primary");b.classList.remove("stop");
@@ -632,6 +661,7 @@ function stopScan(){
 async function scanFrame(){
   const W=video.videoWidth,H=video.videoHeight;if(!W||!H)return null;
   frameNo++;
+  if(frameNo%15===1)checkDark();
   let list=await native(video);
   if(!list.some(x=>x.two)){
     // lần lượt một biến thể mỗi khung hình: thẳng → nghiêng nhẹ → co giãn
@@ -640,12 +670,36 @@ async function scanFrame(){
     list=list.concat(await zw(grab(video,W,H,Object.assign({},base,v)),false));
     if(!list.some(x=>x.two)&&frameNo%3===0){
       const side=Math.min(W,H)*0.86;
-      const r=jsqr(grab(video,W,H,{fx:(W-side)/2/W,fy:(H-side)/2/H,fw:side/W,fh:side/H,tw:800,mirror:frameNo%6===0}));
+      let g=grab(video,W,H,{fx:(W-side)/2/W,fy:(H-side)/2/H,fw:side/W,fh:side/H,tw:800,mirror:frameNo%6===0});
+      const r=jsqr(g);
       if(r)list.push(r);
     }
   }
   return pack(list);
 }
+async function setTorch(on){
+  if(!track)return false;
+  try{await track.applyConstraints({advanced:[{torch:on}]});torchOn=on;}catch(e){torchOn=false;return false;}
+  $("torchBtn").classList.toggle("on",torchOn);$("torchBtn").setAttribute("aria-label",torchOn?"Tắt đèn flash":"Bật đèn flash");
+  if(torchOn)$("darkTip").hidden=true;
+  return true;
+}
+let darkCount=0;
+async function checkDark(){
+  let b=128;try{b=brightness(video);}catch(e){}
+  const was=isDark;isDark=b<85;
+  if(!isDark){darkCount=0;if(!torchOn)$("darkTip").hidden=true;return;}
+  darkCount++;
+  if(torchOn)return;
+  const canTorch=!$("torchBtn").hidden;
+  // tối hẳn và máy có đèn: tự bật đèn một lần
+  if(canTorch&&b<45&&darkCount===2&&!torchOff){if(await setTorch(true))return;}
+  $("darkTip").textContent=canTorch?"Chỗ này tối — bấm nút đèn ⚡ góc trên để bật flash":"Chỗ này tối — bật đèn điện thoại khác soi vào, hoặc dùng Chụp ảnh nét (có flash)";
+  $("darkTip").hidden=false;
+}
+let torchOff=false;
+$("torchBtn").addEventListener("click",async()=>{const want=!torchOn;if(!want)torchOff=true;
+  if(!(await setTorch(want))&&want)setStatus("warn","Máy này không cho web bật đèn flash. Dùng nút Chụp ảnh nét (camera iPhone có flash), hoặc soi thêm đèn.");});
 async function loop(){
   if(!scanning)return;
   let r=null;try{r=await scanFrame();}catch(e){r=null;}
@@ -681,6 +735,7 @@ async function decodePhoto(file,progress){
   let two=take(await native(im));if(two)return {two,one};
   for(const tw of [1600]){two=take(await zw(grab(im,W,H,{tw}),false));if(two)return {two,one};await tick();}
   for(const tw of [800,600]){const r=jsqr(grab(im,W,H,{tw}));if(r)return {two:r,one};}
+
   const crops=[{fx:.15,fy:.1,fw:.7,fh:.8},{fx:0,fy:0,fw:1,fh:1},{fx:.25,fy:.2,fw:.5,fh:.6}];
   let n=0;const total=crops.length*VARIANTS.length;
   for(const c of crops)for(const v of VARIANTS){
@@ -690,6 +745,9 @@ async function decodePhoto(file,progress){
   for(const tw of [1000,1300,500])for(const c of crops)for(const m of [false,true]){
     const r=jsqr(grab(im,W,H,Object.assign({tw,mirror:m},c)));if(r)return {two:r,one};await tick();
   }
+  // ảnh tối / nhoè sáng: thử bản đã kéo tương phản
+  for(const tw of [1600,1000]){two=take(await zw(enhance(grab(im,W,H,{tw})),false));if(two)return {two,one};
+    const r=jsqr(enhance(grab(im,W,H,{tw:tw/2})));if(r)return {two:r,one};await tick();}
   return {two:null,one};
 }
 async function handleFiles(files){
@@ -1123,6 +1181,11 @@ async function exportChot(){
       row.getCell(1).value={formula:`A${rr-1}+1`};row.getCell(TPL.cName).value=x.cum;row.getCell(TPL.cName+1).value=x.name;
       if(TPL.cCode>=0)row.getCell(TPL.cCode+1).value=x.code;
       c.codes.forEach(code=>{const col=colOf[code];if(col&&x.q[code])row.getCell(col).value=x.q[code];});});
+    // ExcelJS đọc vùng in kiểu cả cột (A:T) thành ANaN:TNaN, sửa lại để Excel không báo lỗi
+    wb.eachSheet(w=>{const pa=w.pageSetup&&w.pageSetup.printArea;
+      if(pa&&/NaN/.test(pa)){const m=pa.match(/^\$?([A-Z]+)\$?NaN:\$?([A-Z]+)\$?NaN$/);w.pageSetup.printArea=m?`${m[1]}1:${m[2]}${w===ws?rr:w.rowCount}`:undefined;}});
+    // tên lọc ẩn bị mất gắn sheet khi ExcelJS đọc lại: bỏ đi (bộ lọc của sheet vẫn giữ)
+    try{wb.definedNames.model=wb.definedNames.model.filter(n=>n.name!=="_xlnm._FilterDatabase");}catch(e){}
     // ngày tháng ở dòng 2 nếu có ô "Ngày tháng:"
     ws.getRow(2).eachCell((cell,col)=>{if(low(cell.value)==="ngày tháng:")ws.getRow(2).getCell(col+1).value=today();});
   }else{
