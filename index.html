@@ -62,6 +62,13 @@ h1{font-size:20px;font-weight:800;margin:0;letter-spacing:-.01em}
 .cam .shot:active{transform:translateX(-50%) scale(.96)}
 .cam .shot[disabled]{background:#6b6f76;opacity:1}
 .cam.armed .frame{border-color:#ffd54a;border-style:dashed}
+.cam.ready .frame{border-color:#3ddc84;border-width:4px}
+.cam .focus{right:62px;font-size:20px;font-weight:700}
+.qbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 2px;font-size:13px}
+.qbar .q{padding:3px 9px;border-radius:12px;background:#e9e8e3;color:#555;font-weight:700;white-space:nowrap}
+.qbar .q.ok{background:#d6f3df;color:#106b37}.qbar .q.mid{background:#fff0bf;color:#735400}.qbar .q.bad{background:#ffdccf;color:#9c330b}
+.qbar .meter{flex:0 0 64px;height:8px;border-radius:4px;background:#e3e2dd;overflow:hidden}.qbar .meter i{display:block;height:100%;width:0;background:#3ddc84;transition:width .2s}
+.qbar #qMsg{flex:1 1 100%;font-weight:600;color:var(--ink)}
 .cam .dark{bottom:72px}
 .cam .badge{position:absolute;left:10px;top:10px;background:rgba(0,0,0,.55);color:#fff;font-size:12px;padding:3px 8px;border-radius:20px;font-weight:600}
 .cam .badge i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#ff4d4d;margin-right:6px;animation:pulse 1.2s infinite}
@@ -310,12 +317,19 @@ td.pkcell{min-width:230px}
     <div class="frame" id="frame" hidden></div>
     <div class="badge" id="liveBadge" hidden><i></i><span id="liveTxt">Đang quét</span></div>
     <button class="shot" id="shotBtn" type="button" hidden>QUÉT</button>
+    <button class="torch focus" id="focusBtn" type="button" hidden aria-label="Lấy nét lại" title="Lấy nét lại">◎</button>
     <button class="torch" id="torchBtn" type="button" hidden aria-label="Bật đèn flash" title="Đèn flash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12v5l-3 4v11H9V11L6 7z"/><path d="M6 7h12M12 14v3"/></svg></button>
     <div class="dark" id="darkTip" hidden></div>
     <div class="idle" id="idle">
       <svg class="i" style="width:44px;height:44px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M10 8v8M13 8v8M17 8v8"/></svg>
       <p>Bấm <b>Mở camera</b>, ngắm tem vào trong khung rồi bấm nút <b>QUÉT</b> đỏ (hoặc chạm vào hình). Mỗi lần bấm ghi đúng 1 thùng.</p>
     </div>
+  </div>
+
+  <div class="qbar" id="qbar" hidden>
+    <span class="q" id="qSharp">Độ nét</span><span class="meter" aria-hidden="true"><i id="qMeter"></i></span>
+    <span class="q" id="qLight">Ánh sáng</span><span class="q" id="qStill">Giữ yên</span>
+    <span id="qMsg"></span>
   </div>
 
   <div class="controls">
@@ -701,7 +715,7 @@ const VARIANTS=(()=>{const v=[];
   for(const a of angs)for(const s of st)v.push({ang:a,sx:s[0],sy:s[1]});return v;})();
 
 // ---------- live camera ----------
-let tapMode=true,shotUntil=0,autoSeen=null,idleTick=0,track=null,torchOn=false,isDark=false,stream=null,scanning=false,frameNo=0,lastText="",lastSeen=0,timer=null,lastOne=null;
+let qPrev=null,qLast=0,probeAt=0,probeHit=null,canFocus=false,darkAt=0,tapMode=true,shotUntil=0,autoSeen=null,idleTick=0,track=null,torchOn=false,isDark=false,stream=null,scanning=false,frameNo=0,lastText="",lastSeen=0,timer=null,lastOne=null;
 const video=$("video");
 let detector=null;
 if("BarcodeDetector" in window){try{detector=new BarcodeDetector({formats:["qr_code","pdf417","data_matrix","aztec","code_128","code_39","code_93","ean_13","ean_8","upc_a","itf","codabar"]});}catch(e){detector=null;}}
@@ -721,6 +735,8 @@ async function startScan(){
   try{if(cap&&cap.focusMode&&cap.focusMode.includes("continuous"))await track.applyConstraints({advanced:[{focusMode:"continuous"}]});}catch(e){}
   try{if(cap&&cap.exposureMode&&cap.exposureMode.includes("continuous"))await track.applyConstraints({advanced:[{exposureMode:"continuous"}]});}catch(e){}
   $("torchBtn").hidden=!(cap&&cap.torch);$("torchBtn").classList.remove("on");$("darkTip").hidden=true;
+  canFocus=!!(cap&&cap.focusMode&&(cap.focusMode.includes("single-shot")||cap.focusMode.includes("manual")||cap.focusMode.includes("continuous")));
+  $("focusBtn").hidden=!canFocus;qPrev=null;probeHit=null;$("qbar").hidden=false;
   scanning=true;frameNo=0;shotUntil=0;autoSeen=null;lastText="";
   $("idle").hidden=true;$("frame").hidden=false;$("liveBadge").hidden=false;
   const b=$("scanBtn");b.textContent="Tắt camera";b.classList.remove("primary");b.classList.add("stop");
@@ -731,7 +747,7 @@ async function startScan(){
 function stopScan(){
   scanning=false;clearTimeout(timer);
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
-  track=null;torchOn=false;$("torchBtn").hidden=true;$("darkTip").hidden=true;
+  track=null;torchOn=false;$("torchBtn").hidden=true;$("darkTip").hidden=true;$("focusBtn").hidden=true;$("qbar").hidden=true;$("cam").classList.remove("ready");probeHit=null;
   video.srcObject=null;
   $("idle").hidden=false;$("frame").hidden=true;$("liveBadge").hidden=true;$("shotBtn").hidden=true;$("cam").classList.remove("armed");shotUntil=0;
   const b=$("scanBtn");b.textContent="Mở camera";b.classList.add("primary");b.classList.remove("stop");
@@ -789,11 +805,73 @@ async function checkDark(){
   // tối hẳn và máy có đèn: tự bật đèn một lần
   if(canTorch&&b<45&&darkCount===2&&!torchOff){if(await setTorch(true))return;}
   $("darkTip").textContent=canTorch?"Chỗ này tối — bấm nút đèn ⚡ góc trên để bật flash":"Chỗ này tối — bật đèn điện thoại khác soi vào, hoặc dùng Chụp ảnh nét (có flash)";
-  $("darkTip").hidden=false;
+  // lời nhắc thiếu sáng nay hiện ở thanh trạng thái dưới camera
 }
 let torchOff=false;
 $("torchBtn").addEventListener("click",async()=>{const want=!torchOn;if(!want)torchOff=true;
   if(!(await setTorch(want))&&want)setStatus("warn","Máy này không cho web bật đèn flash. Dùng nút Chụp ảnh nét (camera iPhone có flash), hoặc soi thêm đèn.");});
+// ---------- đo chất lượng khung hình: độ nét, ánh sáng, rung ----------
+// Độ nét: so độ dốc mép chữ/vạch trước và sau khi làm mờ thêm (ảnh nét mất nhiều, ảnh mờ mất ít) → không phụ thuộc loại mã hay độ sáng.
+function frameQuality(){
+  const W=video.videoWidth,H=video.videoHeight;if(!W||!H)return null;
+  const z=zone(W,H),d=grab(video,W,H,Object.assign({},z,{tw:400})),w=d.width,h=d.height,a=d.data,n=w*h;
+  const g=new Float32Array(n);let mean=0;for(let i=0,j=0;j<n;i+=4,j++){g[j]=a[i]*.3+a[i+1]*.59+a[i+2]*.11;mean+=g[j];}mean/=n;
+  const box=src=>{const o=new Float32Array(n);for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const k=y*w+x;
+    o[k]=(src[k-w-1]+src[k-w]+src[k-w+1]+src[k-1]+src[k]+src[k+1]+src[k+w-1]+src[k+w]+src[k+w+1])/9;}return o;};
+  const s=box(g),b=box(box(s));
+  const grad=(m,k)=>Math.max(Math.abs(m[k+2]-m[k-2]),Math.abs(m[k+2*w]-m[k-2*w]));
+  let mx=0;const gs=new Float32Array(n);
+  for(let y=4;y<h-4;y++)for(let x=4;x<w-4;x++){const k=y*w+x,v=grad(s,k);gs[k]=v;if(v>mx)mx=v;}
+  let sa=0,sb=0;const th=mx*.25;
+  for(let y=4;y<h-4;y++)for(let x=4;x<w-4;x++){const k=y*w+x;if(gs[k]>th){sa+=gs[k];sb+=grad(b,k);}}
+  const sharp=sa>0?1-sb/sa:0,contrast=mx;
+  // rung: so với khung trước (ảnh thu nhỏ)
+  const sm=new Float32Array(48*36);for(let y=0;y<36;y++)for(let x=0;x<48;x++)sm[y*48+x]=s[Math.floor(y*h/36)*w+Math.floor(x*w/48)];
+  let mv=0;if(qPrev){for(let i=0;i<sm.length;i++)mv+=Math.abs(sm[i]-qPrev[i]);mv/=sm.length;}qPrev=sm;
+  return {sharp,mean,contrast,move:mv,z};
+}
+function setQ(id,cls,txt){const e=$(id);e.className="q "+cls;e.textContent=txt;}
+async function assess(probe){
+  const q=frameQuality();if(!q)return;
+  const t=Date.now();
+  if(t-darkAt>2000){darkAt=t;checkDark();}
+  const lowLight=q.mean<60||q.contrast<18,moving=q.move>14;
+  const sh=q.sharp,lvl=sh>=.32?"ok":sh>=.24?"mid":"bad";
+  $("qMeter").style.width=Math.round(Math.max(0,Math.min(1,(sh-.1)/.3))*100)+"%";
+  $("qMeter").style.background=lvl==="ok"?"#3ddc84":lvl==="mid"?"#ffc93c":"#ff7a45";
+  setQ("qSharp",lvl,lvl==="ok"?"Nét ✓":lvl==="mid"?"Hơi mờ":"Mờ");
+  setQ("qLight",lowLight?"bad":"ok",lowLight?"Thiếu sáng":"Đủ sáng ✓");
+  setQ("qStill",moving?"bad":"ok",moving?"Đang rung":"Giữ yên ✓");
+  // đọc thử (không ghi) để biết chắc mã đã đọc được chưa
+  if(probe&&zwReady&&!moving&&t-probeAt>700){probeAt=t;
+    const W=video.videoWidth,H=video.videoHeight;
+    const r=pack(await zw(grab(video,W,H,Object.assign({},q.z,{tw:1400})),false));
+    probeHit=r.two?{text:r.two.text,t:Date.now()}:(probeHit&&Date.now()-probeHit.t<1500?probeHit:null);}
+  if(!probe)probeHit=null;
+  let seen=probeHit&&Date.now()-probeHit.t<1500,done=null;
+  if(seen){const f=splitSerials(probeHit.text)[0],all=allSerials();if(f&&all.has(f)){done=all.get(f)+1;seen=false;}}
+  $("cam").classList.toggle("ready",!!seen&&scanning);
+  let m;
+  if(done)m=`Tem này đã quét rồi (Thùng ${done}) — chuyển sang thùng tiếp theo.`;
+  else if(seen)m="✅ Đã thấy mã rõ — bấm QUÉT.";
+  else if(lowLight)m=!$("torchBtn").hidden?"Thiếu sáng — bấm ⚡ bật đèn.":"Thiếu sáng — soi thêm đèn hoặc dùng Chụp ảnh nét (có flash).";
+  else if(moving)m="Máy đang rung — tì tay, giữ yên 1 giây.";
+  else if(lvl==="bad")m="Hình mờ — lùi điện thoại ra khoảng 20–30 cm cho máy tự lấy nét"+(canFocus?", hoặc bấm ◎ để lấy nét lại.":".");
+  else if(lvl==="mid")m="Gần nét — giữ yên thêm chút"+(canFocus?" hoặc bấm ◎.":".");
+  else m=probe?"Đủ nét — đưa cả tem vào trong khung rồi bấm QUÉT.":"";
+  $("qMsg").textContent=m;
+}
+async function refocus(){
+  if(!track)return;
+  try{const cap=track.getCapabilities?track.getCapabilities():{};
+    const adv={};if(cap.pointsOfInterest)adv.pointsOfInterest=[{x:.5,y:.45}];
+    if(cap.focusMode&&cap.focusMode.includes("single-shot"))adv.focusMode="single-shot";
+    else if(cap.focusMode&&cap.focusMode.includes("continuous"))adv.focusMode="continuous";
+    await track.applyConstraints({advanced:[adv]});
+    setTimeout(()=>{try{if(track&&cap.focusMode&&cap.focusMode.includes("continuous"))track.applyConstraints({advanced:[{focusMode:"continuous"}]});}catch(e){}},1500);
+  }catch(e){}
+}
+$("focusBtn").addEventListener("click",e=>{e.stopPropagation();refocus();});
 const armedNow=()=>shotUntil>Date.now();
 function setShot(){
   const on=scanning&&tapMode,a=armedNow();
@@ -804,7 +882,9 @@ function setShot(){
 function shoot(){
   if(!scanning||!tapMode||armedNow())return;
   try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume&&actx.resume();}catch(e){}
-  shotUntil=Date.now()+4500;frameNo=0;lastOne=null;autoSeen=null;setShot();
+  shotUntil=Date.now()+4500;frameNo=0;lastOne=null;
+  // vừa đọc thử thấy mã → tính là lần đọc thứ nhất, chỉ cần đọc xác nhận thêm 1 lần
+  autoSeen=probeHit&&Date.now()-probeHit.t<1000?{text:probeHit.text,t:Date.now()}:null;setShot();
   setStatus("busy","Đang đọc mã trong khung… giữ yên máy.");
 }
 async function loop(){
@@ -812,9 +892,11 @@ async function loop(){
   // chế độ bấm: camera chỉ để ngắm, không đọc khi chưa bấm QUÉT
   if(tapMode&&!armedNow()){
     if(shotUntil){shotUntil=0;setShot();setStatus("warn","Chưa đọc được mã trong khung. Đưa tem vào giữa khung, gần và thẳng hơn (bật đèn nếu tối) rồi bấm QUÉT lại.");beep(false);}
-    if(++idleTick%20===0)checkDark();
-    timer=setTimeout(loop,100);return;
+    if(++idleTick%3===0){try{await assess(true);}catch(e){}}
+    if(!scanning)return;
+    timer=setTimeout(loop,80);return;
   }
+  if(frameNo%6===5){try{await assess(false);}catch(e){}}
   let r=null;try{r=await scanFrame();}catch(e){r=null;}
   if(!scanning)return;
   const t=Date.now();

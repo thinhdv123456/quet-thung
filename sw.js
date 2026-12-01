@@ -1,5 +1,5 @@
 // Offline cache. Đổi VERSION mỗi khi sửa file để máy tải bản mới.
-const VERSION = "kho-oanh-v8";
+const VERSION = "kho-oanh-v9";
 const FILES = [
   "./",
   "./index.html",
