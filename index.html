@@ -47,7 +47,7 @@ h1{font-size:20px;font-weight:800;margin:0;letter-spacing:-.01em}
 
 .cam{position:relative;background:var(--cam);border-radius:14px;overflow:hidden;aspect-ratio:4/3;max-height:46vh;width:100%}
 .cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.cam .frame{position:absolute;left:50%;top:50%;width:72%;aspect-ratio:1;max-height:86%;transform:translate(-50%,-50%);border-radius:12px;
+.cam .frame{position:absolute;left:50%;top:41%;width:80%;height:60%;transform:translate(-50%,-50%);border-radius:12px;
   box-shadow:0 0 0 2000px rgba(0,0,0,.35);border:3px solid rgba(255,255,255,.85);transition:border-color .15s}
 .cam.hit .frame{border-color:#3ddc84}
 .cam.dup .frame{border-color:#ff8a50}
@@ -57,6 +57,12 @@ h1{font-size:20px;font-weight:800;margin:0;letter-spacing:-.01em}
 .cam .torch.on{background:#ffd54a;color:#17191c}
 .cam .torch svg{width:22px;height:22px}
 .cam .dark{position:absolute;left:10px;right:64px;bottom:10px;background:rgba(0,0,0,.6);color:#ffd54a;font-size:12px;padding:5px 9px;border-radius:10px;font-weight:600}
+.cam .shot{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);min-width:150px;height:52px;border-radius:26px;border:3px solid #fff;
+  background:#e0262e;color:#fff;font-size:17px;font-weight:800;letter-spacing:.02em;box-shadow:0 4px 14px rgba(0,0,0,.35);padding:0 22px}
+.cam .shot:active{transform:translateX(-50%) scale(.96)}
+.cam .shot[disabled]{background:#6b6f76;opacity:1}
+.cam.armed .frame{border-color:#ffd54a;border-style:dashed}
+.cam .dark{bottom:72px}
 .cam .badge{position:absolute;left:10px;top:10px;background:rgba(0,0,0,.55);color:#fff;font-size:12px;padding:3px 8px;border-radius:20px;font-weight:600}
 .cam .badge i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#ff4d4d;margin-right:6px;animation:pulse 1.2s infinite}
 
@@ -302,17 +308,18 @@ td.pkcell{min-width:230px}
   <div class="cam" id="cam">
     <video id="video" playsinline muted autoplay></video>
     <div class="frame" id="frame" hidden></div>
-    <div class="badge" id="liveBadge" hidden><i></i>Đang quét</div>
+    <div class="badge" id="liveBadge" hidden><i></i><span id="liveTxt">Đang quét</span></div>
+    <button class="shot" id="shotBtn" type="button" hidden>QUÉT</button>
     <button class="torch" id="torchBtn" type="button" hidden aria-label="Bật đèn flash" title="Đèn flash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12v5l-3 4v11H9V11L6 7z"/><path d="M6 7h12M12 14v3"/></svg></button>
     <div class="dark" id="darkTip" hidden></div>
     <div class="idle" id="idle">
       <svg class="i" style="width:44px;height:44px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8v8M10 8v8M13 8v8M17 8v8"/></svg>
-      <p>Bấm <b>Bắt đầu quét</b>, đưa mã vào giữa khung. Đọc được là tự ghi vào bảng.</p>
+      <p>Bấm <b>Mở camera</b>, ngắm tem vào trong khung rồi bấm nút <b>QUÉT</b> đỏ (hoặc chạm vào hình). Mỗi lần bấm ghi đúng 1 thùng.</p>
     </div>
   </div>
 
   <div class="controls">
-    <button class="primary wide" id="scanBtn" type="button">Bắt đầu quét</button>
+    <button class="primary wide" id="scanBtn" type="button">Mở camera</button>
     <label class="btn">
       <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg>
       Chụp ảnh nét
@@ -328,6 +335,7 @@ td.pkcell{min-width:230px}
   <div class="rule">
     <span><span class="tag">QR / PDF417</span> <b>tạo thùng mới</b>, tách serial xuống cột</span>
     <label class="toggle"><input type="checkbox" id="oneD"> Mã vạch lẻ cũng thêm làm serial</label>
+    <label class="toggle"><input type="checkbox" id="autoScan"> Tự quét liên tục (không cần bấm)</label>
   </div>
 
   <div class="status" id="status" role="status" aria-live="polite"><span class="dot"></span><div class="msg" id="statusMsg">Sẵn sàng.</div></div>
@@ -500,7 +508,12 @@ function addBox(serials,qrText,source,code){
   save();render();scrollToCur();
   let msg=`<b>Thùng ${state.cur+1}</b>${code?" ("+esc(code)+")":""}: ${fresh.length} serial${source?" · "+esc(source):""}.`;
   if(dups.length)msg+=` Bỏ qua ${dups.length} serial trùng:<ul class="warnlist">${dups.map(d=>`<li>${esc(d)}${seen.has(d)?` (Thùng ${seen.get(d)+1})`:""}</li>`).join("")}</ul>`;
-  setStatus(dups.length?"warn":"ok",msg,true);beep(!dups.length);return true;
+  // số serial khác hẳn các thùng trước → nhắc kiểm tra (vẫn ghi, có thể xoá thùng nếu sai)
+  const prev=state.boxes.slice(0,-1).map(b=>b.serials.length),cnt={};prev.forEach(n=>cnt[n]=(cnt[n]||0)+1);
+  const usual=Object.keys(cnt).map(Number).sort((a,b)=>cnt[b]-cnt[a])[0];
+  const odd=usual&&cnt[usual]>=2&&fresh.length!==usual;
+  if(odd)msg+=`<br>⚠ Thùng này có <b>${fresh.length}</b> serial, các thùng trước thường <b>${usual}</b>. Kiểm tra lại tem, nếu quét nhầm thì bấm Xoá thùng.`;
+  setStatus(dups.length||odd?"warn":"ok",msg,true);beep(!dups.length&&!odd);return true;
 }
 function addOne(v,source){
   if(state.cur<0||!state.boxes[state.cur]){state.boxes.push({qr:"",serials:[]});state.cur=state.boxes.length-1;}
@@ -525,7 +538,7 @@ function render(){
   const total=state.boxes.reduce((a,b)=>a+b.serials.length,0);
   $("stBoxes").textContent=state.boxes.length;$("stSerials").textContent=total;
   const g=$("grid");
-  if(!state.boxes.length){g.innerHTML=`<tbody><tr><td class="empty">Chưa có thùng nào. Bấm <b>Bắt đầu quét</b> và đưa mã QR / PDF417 trên tem thùng vào khung.</td></tr></tbody>`;return;}
+  if(!state.boxes.length){g.innerHTML=`<tbody><tr><td class="empty">Chưa có thùng nào. Bấm <b>Mở camera</b>, ngắm tem thùng vào khung rồi bấm <b>QUÉT</b>.</td></tr></tbody>`;return;}
   const rows=Math.max(...state.boxes.map(b=>b.serials.length),1);
   let h=`<thead><tr><th class="stt">STT</th>`;
   state.boxes.forEach((b,i)=>{
@@ -664,13 +677,22 @@ async function zw(img,only2D){
 }
 function jsqr(d){if(!window.jsQR)return null;const r=jsQR(d.data,d.width,d.height,{inversionAttempts:"dontInvert"});return r&&r.data?{text:r.data,two:true,fmt:"QRCode"}:null;}
 // Gộp kết quả: mã 2D (QR/PDF417…) là danh sách serial của thùng; mã vạch 1D đi kèm coi là mã thùng.
+// Mã 2D đọc lỗi (méo/mờ) đôi khi ra chuỗi rác: ký tự lạ hoặc serial dài ngắn lộn xộn → bỏ, đọc lại.
+function validText(text){
+  const parts=splitSerials(text);if(!parts.length)return false;
+  if(parts.some(p=>!/^[A-Za-z0-9._\-\/]+$/.test(p)))return false;
+  if(parts.length>=3){const c={};parts.forEach(p=>c[p.length]=(c[p.length]||0)+1);
+    if(Math.max(...Object.values(c))<parts.length*.8)return false;}
+  return true;
+}
 function pack(list){
+  list=list.filter(x=>!x.two||validText(x.text));
   const two=list.find(x=>x.two),one=list.find(x=>!x.two);
   return {two:two||null,one:one||null};
 }
 async function native(src){
   if(!detector)return [];
-  try{const f=await detector.detect(src);return f.map(x=>({text:x.rawValue,two:/qr|pdf|matrix|aztec/i.test(x.format),fmt:x.format}));}catch(e){return [];}
+  try{const f=await detector.detect(src);return f.map(x=>({text:x.rawValue,two:/qr|pdf|matrix|aztec/i.test(x.format),fmt:x.format,box:x.boundingBox}));}catch(e){return [];}
 }
 // Các biến thể thử dần cho mã PDF417 in dày / ảnh hơi nghiêng.
 const VARIANTS=(()=>{const v=[];
@@ -679,7 +701,7 @@ const VARIANTS=(()=>{const v=[];
   for(const a of angs)for(const s of st)v.push({ang:a,sx:s[0],sy:s[1]});return v;})();
 
 // ---------- live camera ----------
-let track=null,torchOn=false,isDark=false,stream=null,scanning=false,frameNo=0,lastText="",lastSeen=0,timer=null,lastOne=null;
+let tapMode=true,shotUntil=0,autoSeen=null,idleTick=0,track=null,torchOn=false,isDark=false,stream=null,scanning=false,frameNo=0,lastText="",lastSeen=0,timer=null,lastOne=null;
 const video=$("video");
 let detector=null;
 if("BarcodeDetector" in window){try{detector=new BarcodeDetector({formats:["qr_code","pdf417","data_matrix","aztec","code_128","code_39","code_93","ean_13","ean_8","upc_a","itf","codabar"]});}catch(e){detector=null;}}
@@ -699,10 +721,11 @@ async function startScan(){
   try{if(cap&&cap.focusMode&&cap.focusMode.includes("continuous"))await track.applyConstraints({advanced:[{focusMode:"continuous"}]});}catch(e){}
   try{if(cap&&cap.exposureMode&&cap.exposureMode.includes("continuous"))await track.applyConstraints({advanced:[{exposureMode:"continuous"}]});}catch(e){}
   $("torchBtn").hidden=!(cap&&cap.torch);$("torchBtn").classList.remove("on");$("darkTip").hidden=true;
-  scanning=true;frameNo=0;
+  scanning=true;frameNo=0;shotUntil=0;autoSeen=null;lastText="";
   $("idle").hidden=true;$("frame").hidden=false;$("liveBadge").hidden=false;
-  const b=$("scanBtn");b.textContent="Dừng quét";b.classList.remove("primary");b.classList.add("stop");
-  setStatus("busy","Đưa mã vào giữa khung, giữ yên 1–2 giây.");
+  const b=$("scanBtn");b.textContent="Tắt camera";b.classList.remove("primary");b.classList.add("stop");
+  setShot();
+  setStatus("busy",tapMode?"Ngắm tem vào trong khung, rồi bấm QUÉT.":"Tự quét: đưa mã vào trong khung, giữ yên 1–2 giây.");
   loop();
 }
 function stopScan(){
@@ -710,25 +733,38 @@ function stopScan(){
   if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
   track=null;torchOn=false;$("torchBtn").hidden=true;$("darkTip").hidden=true;
   video.srcObject=null;
-  $("idle").hidden=false;$("frame").hidden=true;$("liveBadge").hidden=true;
-  const b=$("scanBtn");b.textContent="Bắt đầu quét";b.classList.add("primary");b.classList.remove("stop");
+  $("idle").hidden=false;$("frame").hidden=true;$("liveBadge").hidden=true;$("shotBtn").hidden=true;$("cam").classList.remove("armed");shotUntil=0;
+  const b=$("scanBtn");b.textContent="Mở camera";b.classList.add("primary");b.classList.remove("stop");
 }
+// Vùng trong khung ngắm, tính theo toạ độ video (video hiển thị kiểu cover nên bị cắt bớt mép).
+function zone(W,H){
+  try{const vr=video.getBoundingClientRect(),fr=$("frame").getBoundingClientRect();
+    if(!vr.width||!fr.width)throw 0;
+    const sc=Math.max(vr.width/W,vr.height/H),ox=(vr.width-W*sc)/2,oy=(vr.height-H*sc)/2,m=6;
+    let x0=(fr.left-vr.left-ox-m)/sc,y0=(fr.top-vr.top-oy-m)/sc,x1=(fr.right-vr.left-ox+m)/sc,y1=(fr.bottom-vr.top-oy+m)/sc;
+    x0=Math.max(0,x0);y0=Math.max(0,y0);x1=Math.min(W,x1);y1=Math.min(H,y1);
+    if(x1-x0<W*.2||y1-y0<H*.2)throw 0;
+    return {fx:x0/W,fy:y0/H,fw:(x1-x0)/W,fh:(y1-y0)/H};
+  }catch(e){return {fx:.1,fy:.1,fw:.8,fh:.8};}
+}
+const inZone=(z,W,H,b)=>{if(!b)return true;const cx=(b.x+b.width/2)/W,cy=(b.y+b.height/2)/H;return cx>=z.fx&&cx<=z.fx+z.fw&&cy>=z.fy&&cy<=z.fy+z.fh;};
 async function scanFrame(){
   const W=video.videoWidth,H=video.videoHeight;if(!W||!H)return null;
   frameNo++;
   if(frameNo%15===1)checkDark();
-  let list=await native(video);
+  // chỉ đọc mã nằm trong khung ngắm, bỏ qua tem bên cạnh
+  const z=zone(W,H);
+  let list=(await native(video)).filter(x=>inZone(z,W,H,x.box));
   if(!list.some(x=>x.two)){
     // lần lượt một biến thể mỗi khung hình: thẳng → nghiêng nhẹ → co giãn
     const v=VARIANTS[Math.floor(frameNo/2)%VARIANTS.length];
-    const base=frameNo%2?{fx:.15,fy:.1,fw:.7,fh:.8,tw:1200}:{fx:0,fy:0,fw:1,fh:1,tw:1400};
+    const base=Object.assign({},z,{tw:frameNo%2?1200:1600});
     list=list.concat(await zw(grab(video,W,H,Object.assign({},base,v)),false));
     if(!list.some(x=>x.two)&&frameNo%8===4){
-      for(const k of keystone(video,W,H,{fx:.1,fy:.05,fw:.8,fh:.9,tw:1100,angs:[[0,-2,2,-4,4][(frameNo>>3)%5]]})){const r=await zw(k,true);if(r.some(x=>x.two)){list=list.concat(r);break;}}
+      for(const k of keystone(video,W,H,{fx:z.fx,fy:z.fy,fw:z.fw,fh:z.fh,tw:1100,angs:[[0,-2,2,-4,4][(frameNo>>3)%5]]})){const r=await zw(k,true);if(r.some(x=>x.two)){list=list.concat(r);break;}}
     }
     if(!list.some(x=>x.two)&&frameNo%3===0){
-      const side=Math.min(W,H)*0.86;
-      let g=grab(video,W,H,{fx:(W-side)/2/W,fy:(H-side)/2/H,fw:side/W,fh:side/H,tw:800,mirror:frameNo%6===0});
+      let g=grab(video,W,H,Object.assign({},z,{tw:800,mirror:frameNo%6===0}));
       const r=jsqr(g);
       if(r)list.push(r);
     }
@@ -758,22 +794,52 @@ async function checkDark(){
 let torchOff=false;
 $("torchBtn").addEventListener("click",async()=>{const want=!torchOn;if(!want)torchOff=true;
   if(!(await setTorch(want))&&want)setStatus("warn","Máy này không cho web bật đèn flash. Dùng nút Chụp ảnh nét (camera iPhone có flash), hoặc soi thêm đèn.");});
+const armedNow=()=>shotUntil>Date.now();
+function setShot(){
+  const on=scanning&&tapMode,a=armedNow();
+  $("shotBtn").hidden=!on;$("shotBtn").disabled=a;$("shotBtn").textContent=a?"Đang đọc…":"QUÉT";
+  $("cam").classList.toggle("armed",on&&a);
+  $("liveTxt").textContent=!tapMode?"Tự quét":a?"Đang đọc…":"Sẵn sàng";
+}
+function shoot(){
+  if(!scanning||!tapMode||armedNow())return;
+  try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume&&actx.resume();}catch(e){}
+  shotUntil=Date.now()+4500;frameNo=0;lastOne=null;autoSeen=null;setShot();
+  setStatus("busy","Đang đọc mã trong khung… giữ yên máy.");
+}
 async function loop(){
   if(!scanning)return;
+  // chế độ bấm: camera chỉ để ngắm, không đọc khi chưa bấm QUÉT
+  if(tapMode&&!armedNow()){
+    if(shotUntil){shotUntil=0;setShot();setStatus("warn","Chưa đọc được mã trong khung. Đưa tem vào giữa khung, gần và thẳng hơn (bật đèn nếu tối) rồi bấm QUÉT lại.");beep(false);}
+    if(++idleTick%20===0)checkDark();
+    timer=setTimeout(loop,100);return;
+  }
   let r=null;try{r=await scanFrame();}catch(e){r=null;}
+  if(!scanning)return;
   const t=Date.now();
   if(r&&r.one)lastOne={text:r.one.text,t};
   const hit=r&&(r.two||(r.one&&oneDOn()?r.one:null));
   if(hit){
-    if(hit.text===lastText&&t-lastSeen<2500){lastSeen=t;}       // vẫn đang giữ mã cũ trước camera → bỏ qua
-    else{lastText=hit.text;lastSeen=t;
-      const code=r.two&&lastOne&&t-lastOne.t<5000?lastOne.text:"";
+    const code=r.two&&lastOne&&t-lastOne.t<5000?lastOne.text:"";
+    // chỉ ghi khi đọc ra cùng một nội dung 2 lần liên tiếp (chống đọc sai)
+    const again=autoSeen&&autoSeen.text===hit.text&&t-autoSeen.t<2000;
+    if(!tapMode&&hit.text===lastText&&t-lastSeen<2500){lastSeen=t;}   // tự quét: vẫn đang giữ mã cũ trước camera → bỏ qua
+    else if(!again){autoSeen={text:hit.text,t};}
+    else{autoSeen=null;lastText=hit.text;lastSeen=t;
+      if(tapMode){shotUntil=0;setShot();}                             // bấm 1 lần → ghi đúng 1 mã rồi dừng đọc
       handleResult(hit,"camera",code);}
   }else if(r&&r.one&&!oneDOn()&&$("status").className.indexOf("busy")>=0){
     setStatus("busy",`Thấy mã vạch ${r.one.text}. Đưa camera vào mã 2D (QR / ô vuông dày) trên tem, giữ thẳng và gần hơn.`);
   }
   timer=setTimeout(loop,30);
 }
+$("shotBtn").addEventListener("click",e=>{e.stopPropagation();shoot();});
+$("cam").addEventListener("click",e=>{if(e.target.closest("button"))return;shoot();});
+try{tapMode=localStorage.getItem(KEY+"-auto")!=="1";}catch(e){}
+$("autoScan").checked=!tapMode;
+$("autoScan").addEventListener("change",e=>{tapMode=!e.target.checked;try{localStorage.setItem(KEY+"-auto",tapMode?"0":"1");}catch(err){}
+  shotUntil=0;autoSeen=null;setShot();if(scanning)setStatus("busy",tapMode?"Ngắm tem vào trong khung, rồi bấm QUÉT.":"Tự quét: đưa mã vào trong khung, giữ yên 1–2 giây.");});
 $("scanBtn").addEventListener("click",()=>{
   try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume&&actx.resume();}catch(e){}
   scanning?stopScan():startScan();
