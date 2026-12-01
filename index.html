@@ -46,8 +46,9 @@ h1{font-size:20px;font-weight:800;margin:0;letter-spacing:-.01em}
 .stat span{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 
 .cam{position:relative;background:var(--cam);border-radius:14px;overflow:hidden;aspect-ratio:4/3;max-height:46vh;width:100%}
+@media (max-width:700px){.cam{aspect-ratio:1/1;max-height:58vh}}
 .cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.cam .frame{position:absolute;left:50%;top:41%;width:80%;height:60%;transform:translate(-50%,-50%);border-radius:12px;
+.cam .frame{position:absolute;left:50%;top:42%;width:82%;height:64%;transform:translate(-50%,-50%);border-radius:12px;
   box-shadow:0 0 0 2000px rgba(0,0,0,.35);border:3px solid rgba(255,255,255,.85);transition:border-color .15s}
 .cam.hit .frame{border-color:#3ddc84}
 .cam.dup .frame{border-color:#ff8a50}
@@ -695,8 +696,9 @@ function jsqr(d){if(!window.jsQR)return null;const r=jsQR(d.data,d.width,d.heigh
 function validText(text){
   const parts=splitSerials(text);if(!parts.length)return false;
   if(parts.some(p=>!/^[A-Za-z0-9._\-\/]+$/.test(p)))return false;
-  if(parts.length>=3){const c={};parts.forEach(p=>c[p.length]=(c[p.length]||0)+1);
-    if(Math.max(...Object.values(c))<parts.length*.8)return false;}
+  // tem có thể lẫn vài mã dài ngắn khác nhau (vd 2 mã 12 số + 7 SN 16 ký tự): chỉ loại khi lộn xộn hẳn
+  if(parts.length>=4){const c={};parts.forEach(p=>c[p.length]=(c[p.length]||0)+1);
+    if(Math.max(...Object.values(c))<parts.length*.5)return false;}
   return true;
 }
 function pack(list){
@@ -715,7 +717,7 @@ const VARIANTS=(()=>{const v=[];
   for(const a of angs)for(const s of st)v.push({ang:a,sx:s[0],sy:s[1]});return v;})();
 
 // ---------- live camera ----------
-let qPrev=null,qLast=0,probeAt=0,probeHit=null,canFocus=false,darkAt=0,tapMode=true,shotUntil=0,autoSeen=null,idleTick=0,track=null,torchOn=false,isDark=false,stream=null,scanning=false,frameNo=0,lastText="",lastSeen=0,timer=null,lastOne=null;
+let shotBuf=[],bufUse=[],qPrev=null,qLast=0,probeAt=0,probeHit=null,canFocus=false,darkAt=0,tapMode=true,shotUntil=0,autoSeen=null,idleTick=0,track=null,torchOn=false,isDark=false,stream=null,scanning=false,frameNo=0,lastText="",lastSeen=0,timer=null,lastOne=null;
 const video=$("video");
 let detector=null;
 if("BarcodeDetector" in window){try{detector=new BarcodeDetector({formats:["qr_code","pdf417","data_matrix","aztec","code_128","code_39","code_93","ean_13","ean_8","upc_a","itf","codabar"]});}catch(e){detector=null;}}
@@ -756,8 +758,9 @@ function stopScan(){
 function zone(W,H){
   try{const vr=video.getBoundingClientRect(),fr=$("frame").getBoundingClientRect();
     if(!vr.width||!fr.width)throw 0;
-    const sc=Math.max(vr.width/W,vr.height/H),ox=(vr.width-W*sc)/2,oy=(vr.height-H*sc)/2,m=6;
-    let x0=(fr.left-vr.left-ox-m)/sc,y0=(fr.top-vr.top-oy-m)/sc,x1=(fr.right-vr.left-ox+m)/sc,y1=(fr.bottom-vr.top-oy+m)/sc;
+    // nới rộng ~8% quanh khung để mã hơi lấn ra mép khung vẫn đọc được
+    const sc=Math.max(vr.width/W,vr.height/H),ox=(vr.width-W*sc)/2,oy=(vr.height-H*sc)/2,mx=fr.width*.08,my=fr.height*.08;
+    let x0=(fr.left-vr.left-ox-mx)/sc,y0=(fr.top-vr.top-oy-my)/sc,x1=(fr.right-vr.left-ox+mx)/sc,y1=(fr.bottom-vr.top-oy+my)/sc;
     x0=Math.max(0,x0);y0=Math.max(0,y0);x1=Math.min(W,x1);y1=Math.min(H,y1);
     if(x1-x0<W*.2||y1-y0<H*.2)throw 0;
     return {fx:x0/W,fy:y0/H,fw:(x1-x0)/W,fh:(y1-y0)/H};
@@ -836,21 +839,30 @@ async function assess(probe){
   const t=Date.now();
   if(t-darkAt>2000){darkAt=t;checkDark();}
   const lowLight=q.mean<60||q.contrast<18,moving=q.move>14;
-  const sh=q.sharp,lvl=sh>=.32?"ok":sh>=.24?"mid":"bad";
+  const sh=q.sharp,lvl=sh>=.28?"ok":sh>=.21?"mid":"bad";
   $("qMeter").style.width=Math.round(Math.max(0,Math.min(1,(sh-.1)/.3))*100)+"%";
   $("qMeter").style.background=lvl==="ok"?"#3ddc84":lvl==="mid"?"#ffc93c":"#ff7a45";
   setQ("qSharp",lvl,lvl==="ok"?"Nét ✓":lvl==="mid"?"Hơi mờ":"Mờ");
   setQ("qLight",lowLight?"bad":"ok",lowLight?"Thiếu sáng":"Đủ sáng ✓");
   setQ("qStill",moving?"bad":"ok",moving?"Đang rung":"Giữ yên ✓");
+  // giữ lại vài khung nét nhất trong ~1,5 giây gần đây: lúc bấm QUÉT tay thường rung, đọc từ các khung này trước
+  const W=video.videoWidth,H=video.videoHeight;let fimg=null;
+  if(probe){
+    shotBuf=shotBuf.filter(f=>t-f.t<1500);
+    const worst=shotBuf.length>=3?shotBuf.reduce((a,f)=>f.score<a.score?f:a,shotBuf[0]):null;
+    const score=sh-(moving?.08:0);
+    if(!worst||score>worst.score){fimg=grab(video,W,H,Object.assign({},q.z,{tw:1400}));
+      if(worst)shotBuf.splice(shotBuf.indexOf(worst),1);shotBuf.push({img:fimg,score,t});}
+  }
   // đọc thử (không ghi) để biết chắc mã đã đọc được chưa
-  if(probe&&zwReady&&!moving&&t-probeAt>700){probeAt=t;
-    const W=video.videoWidth,H=video.videoHeight;
-    const r=pack(await zw(grab(video,W,H,Object.assign({},q.z,{tw:1400})),false));
+  if(probe&&zwReady&&t-probeAt>(moving?1200:600)){probeAt=t;
+    const r=pack(await zw(fimg||grab(video,W,H,Object.assign({},q.z,{tw:1400})),false));
     probeHit=r.two?{text:r.two.text,t:Date.now()}:(probeHit&&Date.now()-probeHit.t<1500?probeHit:null);}
   if(!probe)probeHit=null;
   let seen=probeHit&&Date.now()-probeHit.t<1500,done=null;
   if(seen){const f=splitSerials(probeHit.text)[0],all=allSerials();if(f&&all.has(f)){done=all.get(f)+1;seen=false;}}
   $("cam").classList.toggle("ready",!!seen&&scanning);
+  if(seen||done){setQ("qSharp","ok","Nét ✓");$("qMeter").style.background="#3ddc84";}   // đã đọc được mã thì coi là đủ nét
   let m;
   if(done)m=`Tem này đã quét rồi (Thùng ${done}) — chuyển sang thùng tiếp theo.`;
   else if(seen)m="✅ Đã thấy mã rõ — bấm QUÉT.";
@@ -883,6 +895,7 @@ function shoot(){
   if(!scanning||!tapMode||armedNow())return;
   try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();actx.resume&&actx.resume();}catch(e){}
   shotUntil=Date.now()+4500;frameNo=0;lastOne=null;
+  bufUse=shotBuf.filter(f=>Date.now()-f.t<1500).sort((a,b)=>b.score-a.score);shotBuf=[];
   // vừa đọc thử thấy mã → tính là lần đọc thứ nhất, chỉ cần đọc xác nhận thêm 1 lần
   autoSeen=probeHit&&Date.now()-probeHit.t<1000?{text:probeHit.text,t:Date.now()}:null;setShot();
   setStatus("busy","Đang đọc mã trong khung… giữ yên máy.");
@@ -897,7 +910,15 @@ async function loop(){
     timer=setTimeout(loop,80);return;
   }
   if(frameNo%6===5){try{await assess(false);}catch(e){}}
-  let r=null;try{r=await scanFrame();}catch(e){r=null;}
+  let r=null;
+  if(tapMode&&bufUse.length){                        // đọc các khung nét đã lưu trước lúc bấm
+    const f=bufUse.shift();
+    try{r=pack(await zw(f.img,false));
+      if(!r.two){const j=jsqr(f.img);if(j&&validText(j.text))r={two:j,one:r.one};}
+      if(!r.two){const c=document.createElement("canvas");c.width=f.img.width;c.height=f.img.height;c.getContext("2d").putImageData(f.img,0,0);
+        for(const k of keystone(c,c.width,c.height,{tw:1200,angs:[0]})){const z2=pack(await zw(k,true));if(z2.two){r=z2;break;}}}
+    }catch(e){r=null;}
+  }else{try{r=await scanFrame();}catch(e){r=null;}}
   if(!scanning)return;
   const t=Date.now();
   if(r&&r.one)lastOne={text:r.one.text,t};
@@ -940,7 +961,7 @@ async function decodePhoto(file,progress){
   const take=list=>{const p=pack(list);if(p.one&&!one)one=p.one;return p.two;};
   let two=take(await native(im));if(two)return {two,one};
   for(const tw of [1600]){two=take(await zw(grab(im,W,H,{tw}),false));if(two)return {two,one};await tick();}
-  for(const tw of [800,600]){const r=jsqr(grab(im,W,H,{tw}));if(r)return {two:r,one};}
+  for(const tw of [800,600]){const r=jsqr(grab(im,W,H,{tw}));if(r&&validText(r.text))return {two:r,one};}
   // tem chụp chéo: nắn thẳng theo vạch đầu/cuối của PDF417
   for(const c of [{},{fx:.1,fy:.05,fw:.8,fh:.9},{fx:.2,fy:.1,fw:.6,fh:.8}])for(const tw of [1400,1000]){
     for(const k of keystone(im,W,H,Object.assign({tw},c))){two=take(await zw(k,true));if(two)return {two,one};}await tick();}
